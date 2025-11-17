@@ -1,11 +1,11 @@
 # Kitchen Raw Materials Inventory API
 
-A simple FastAPI CRUD application for managing kitchen raw materials inventory with MongoDB.
+A simple FastAPI CRUD application for managing kitchen raw materials inventory with PostgreSQL.
 
 ## Features
 
 - ✅ Create, Read, Update, Delete (CRUD) operations for raw materials
-- ✅ MongoDB integration with PyMongo
+- ✅ PostgreSQL integration with SQLAlchemy
 - ✅ Low stock alerts
 - ✅ Filter by status and supplier
 - ✅ Pagination support
@@ -21,7 +21,17 @@ pip install -r requirements.txt
 
 ### 2. Environment Variables
 
-Your `.env` file is already configured with MongoDB connection details.
+Create a `.env` file with your PostgreSQL connection:
+
+```env
+DATABASE_URL="postgresql://username:password@localhost:5432/kitchen_inventory"
+```
+
+For cloud PostgreSQL services:
+- **Supabase**: Get connection string from Project Settings > Database
+- **Railway**: Copy DATABASE_URL from your PostgreSQL service
+- **Neon**: Use connection string from dashboard
+- **Render**: Copy Internal Database URL
 
 ### 3. Run the Application
 
@@ -36,6 +46,8 @@ uvicorn main:app --reload
 ```
 
 The API will be available at: `http://localhost:8000`
+
+The database tables will be created automatically on first run.
 
 ## API Documentation
 
@@ -122,10 +134,10 @@ curl -X DELETE "http://localhost:8000/raw-materials/{material_id}"
 
 ```
 minifastapicrudapp/
-├── .env                 # Environment variables
+├── .env                 # Environment variables (PostgreSQL connection)
 ├── main.py             # FastAPI application
-├── models.py           # Pydantic models
-├── database.py         # MongoDB connection
+├── models.py           # Pydantic & SQLAlchemy models
+├── database.py         # PostgreSQL connection
 ├── requirements.txt    # Python dependencies
 └── README.md          # This file
 ```
@@ -133,14 +145,15 @@ minifastapicrudapp/
 ## Technologies Used
 
 - **FastAPI**: Modern, fast web framework for building APIs
-- **MongoDB**: NoSQL database
-- **PyMongo**: MongoDB driver for Python
+- **PostgreSQL**: Relational database
+- **SQLAlchemy**: SQL toolkit and ORM
 - **Pydantic**: Data validation using Python type annotations
 - **Uvicorn**: ASGI server
 
 ## Notes
 
 - The app uses UTC timestamps for all datetime fields
-- MongoDB ObjectId is automatically generated for each document
+- PostgreSQL auto-increment IDs are used for each record
 - CORS is enabled for all origins (adjust in production)
 - The API includes automatic request validation and error handling
+- Database tables are created automatically via SQLAlchemy on startup

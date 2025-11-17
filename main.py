@@ -1,15 +1,18 @@
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
 from datetime import datetime
-from bson import ObjectId
-from models import RawMaterialCreate, RawMaterialUpdate, RawMaterialResponse
-from database import get_raw_materials_collection
+from sqlalchemy.orm import Session
+from models import RawMaterialCreate, RawMaterialUpdate, RawMaterialResponse, RawMaterialDB
+from database import get_db, engine, Base
+
+# Create database tables
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="Kitchen Raw Materials API",
-    description="A CRUD API for managing kitchen raw materials inventory",
-    version="1.0.0"
+    description="A CRUD API for managing kitchen raw materials inventory with PostgreSQL",
+    version="2.0.0"
 )
 
 # CORS middleware
@@ -21,79 +24,96 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-collection = get_raw_materials_collection()
-
-def raw_material_helper(raw_material) -> dict:
-    """Convert MongoDB document to dict"""
-    return {
-        "id": str(raw_material["_id"]),
-        "name": raw_material["name"],
-        "quantity": raw_material["quantity"],
-        "unit": raw_material["unit"],
-        "supplier": raw_material.get("supplier"),
-        "cost": raw_material.get("cost"),
-        "minStockLevel": raw_material.get("minStockLevel"),
-        "description": raw_material.get("description"),
-        "status": raw_material.get("status", "active"),
-        "createdAt": raw_material.get("createdAt"),
-        "updatedAt": raw_material.get("updatedAt"),
-        "createdBy": raw_material["createdBy"],
-        "updatedBy": raw_material.get("updatedBy"),
-        "lastStockUpdate": raw_material.get("lastStockUpdate")
-    }
-
 @app.get("/", tags=["Root"])
 async def root():
     return {
         "message": "Welcome to Kitchen Raw Materials Inventory API",
         "docs": "/docs",
-        "version": "1.0.0"
+        "version": "2.0.0",
+        "database": "PostgreSQL"
     }
 
 @app.post("/raw-materials", response_model=RawMaterialResponse, status_code=status.HTTP_201_CREATED, tags=["Raw Materials"])
-async def create_raw_material(raw_material: RawMaterialCreate):
+async def create_raw_material(raw_material: RawMaterialCreate, db: Session = Depends(get_db)):
     """Create a new raw material entry"""
-    material_dict = raw_material.model_dump()
-    material_dict["createdAt"] = datetime.utcnow()
-    material_dict["updatedAt"] = datetime.utcnow()
-    material_dict["lastStockUpdate"] = datetime.utcnow()
+    db_material = RawMaterialDB(
+        name=raw_material.name,
+        quantity=raw_material.quantity,
+        unit=raw_material.unit,
+        supplier=raw_material.supplier,
+        cost=raw_material.cost,
+        minStockLevel=raw_material.minStockLevel,
+        description=raw_material.description,
+        status=raw_material.status,
+        createdBy=raw_material.createdBy,
+        createdAt=datetime.utcnow(),
+        updatedAt=datetime.utcnow(),
+        lastStockUpdate=datetime.utcnow()
+    )
     
-    result = collection.insert_one(material_dict) # insert the created raw material into the database
-    created_material = collection.find_one({"_id": result.inserted_id})
+    db.add(db_material)
+    db.commit()
+    db.refresh(db_material)
     
-    return raw_material_helper(created_material)
+    return RawMaterialResponse(
+        id=str(db_material.id),
+        name=db_material.name,
+        quantity=db_material.quantity,
+        unit=db_material.unit,
+        supplier=db_material.supplier,
+        cost=db_material.cost,
+        minStockLevel=db_material.minStockLevel,
+        description=db_material.description,
+        status=db_material.status,
+        createdAt=db_material.createdAt,
+        updatedAt=db_material.updatedAt,
+        createdBy=db_material.createdBy,
+        updatedBy=db_material.updatedBy,
+        lastStockUpdate=db_material.lastStockUpdate
+    )
 
 @app.get("/raw-materials", response_model=List[RawMaterialResponse], tags=["Raw Materials"])
 async def get_all_raw_materials(
     status: Optional[str] = None, # filter by status
     supplier: Optional[str] = None,
     limit: int = 100,
-    skip: int = 0
+    skip: int = 0,
+    db: Session = Depends(get_db)
 ):
     """Get all raw materials with filtering"""
-    query = {}
+    query = db.query(RawMaterialDB)
     
     if status: # filter by status if its provided
-        query["status"] = status
+        query = query.filter(RawMaterialDB.status == status)
     if supplier:
-        query["supplier"] = supplier
+        query = query.filter(RawMaterialDB.supplier == supplier)
     
-    materials = []
-    for material in collection.find(query).skip(skip).limit(limit):
-        materials.append(raw_material_helper(material))
+    materials = query.offset(skip).limit(limit).all()
     
-    return materials
+    return [
+        RawMaterialResponse(
+            id=str(m.id),
+            name=m.name,
+            quantity=m.quantity,
+            unit=m.unit,
+            supplier=m.supplier,
+            cost=m.cost,
+            minStockLevel=m.minStockLevel,
+            description=m.description,
+            status=m.status,
+            createdAt=m.createdAt,
+            updatedAt=m.updatedAt,
+            createdBy=m.createdBy,
+            updatedBy=m.updatedBy,
+            lastStockUpdate=m.lastStockUpdate
+        )
+        for m in materials
+    ]
 
 @app.get("/raw-materials/{material_id}", response_model=RawMaterialResponse, tags=["Raw Materials"])
-async def get_raw_material(material_id: str):
+async def get_raw_material(material_id: int, db: Session = Depends(get_db)):
     """Get a specific raw material by ID"""
-    if not ObjectId.is_valid(material_id): # check for valid id
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid material ID format"
-        )
-    
-    material = collection.find_one({"_id": ObjectId(material_id)}) # find the material by id on the database
+    material = db.query(RawMaterialDB).filter(RawMaterialDB.id == material_id).first()
     
     if not material: # if not found raise error
         raise HTTPException(
@@ -101,72 +121,109 @@ async def get_raw_material(material_id: str):
             detail=f"Raw material with ID {material_id} not found"
         )
     
-    return raw_material_helper(material)
+    return RawMaterialResponse(
+        id=str(material.id),
+        name=material.name,
+        quantity=material.quantity,
+        unit=material.unit,
+        supplier=material.supplier,
+        cost=material.cost,
+        minStockLevel=material.minStockLevel,
+        description=material.description,
+        status=material.status,
+        createdAt=material.createdAt,
+        updatedAt=material.updatedAt,
+        createdBy=material.createdBy,
+        updatedBy=material.updatedBy,
+        lastStockUpdate=material.lastStockUpdate
+    )
 
 @app.put("/raw-materials/{material_id}", response_model=RawMaterialResponse, tags=["Raw Materials"])
-async def update_raw_material(material_id: str, raw_material: RawMaterialUpdate):
+async def update_raw_material(material_id: int, raw_material: RawMaterialUpdate, db: Session = Depends(get_db)):
     """Update a raw material data"""
-    if not ObjectId.is_valid(material_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid material ID format"
-        )
+    db_material = db.query(RawMaterialDB).filter(RawMaterialDB.id == material_id).first()
     
-    # Check if material exists
-    existing_material = collection.find_one({"_id": ObjectId(material_id)})
-    if not existing_material:
+    if not db_material:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Raw material with ID {material_id} not found"
         )
     
     # Prepare the updated data
-    update_data = raw_material.dict(exclude_unset=True)
+    update_data = raw_material.model_dump(exclude_unset=True)
     
-    if update_data:
-        update_data["updatedAt"] = datetime.utcnow()
-        
-        # Also wil update lastStockUpdate if quantity is being updated
-        if "quantity" in update_data:
-            update_data["lastStockUpdate"] = datetime.utcnow()
-        
-        collection.update_one(
-            {"_id": ObjectId(material_id)},
-            {"$set": update_data}
-        )
+    for field, value in update_data.items():
+        setattr(db_material, field, value)
     
-    updated_material = collection.find_one({"_id": ObjectId(material_id)})
-    return raw_material_helper(updated_material)
+    db_material.updatedAt = datetime.utcnow()
+    
+    # Also will update lastStockUpdate if quantity is being updated
+    if "quantity" in update_data:
+        db_material.lastStockUpdate = datetime.utcnow()
+    
+    db.commit()
+    db.refresh(db_material)
+    
+    return RawMaterialResponse(
+        id=str(db_material.id),
+        name=db_material.name,
+        quantity=db_material.quantity,
+        unit=db_material.unit,
+        supplier=db_material.supplier,
+        cost=db_material.cost,
+        minStockLevel=db_material.minStockLevel,
+        description=db_material.description,
+        status=db_material.status,
+        createdAt=db_material.createdAt,
+        updatedAt=db_material.updatedAt,
+        createdBy=db_material.createdBy,
+        updatedBy=db_material.updatedBy,
+        lastStockUpdate=db_material.lastStockUpdate
+    )
 
 @app.delete("/raw-materials/{material_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Raw Materials"])
-async def delete_raw_material(material_id: str):
+async def delete_raw_material(material_id: int, db: Session = Depends(get_db)):
     """Delete a raw material data"""
-    if not ObjectId.is_valid(material_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid material ID format"
-        )
+    db_material = db.query(RawMaterialDB).filter(RawMaterialDB.id == material_id).first()
     
-    result = collection.delete_one({"_id": ObjectId(material_id)})
-    
-    if result.deleted_count == 0:
+    if not db_material:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Raw material with ID {material_id} not found"
         )
     
+    db.delete(db_material)
+    db.commit()
+    
     return None
 
 @app.get("/raw-materials/low-stock/alerts", response_model=List[RawMaterialResponse], tags=["Raw Materials"])
-async def get_low_stock_materials():
+async def get_low_stock_materials(db: Session = Depends(get_db)):
     """Get all materials that are below their minimum stock level"""
-    materials = []
+    materials = db.query(RawMaterialDB).filter(
+        RawMaterialDB.minStockLevel.isnot(None),
+        RawMaterialDB.quantity < RawMaterialDB.minStockLevel
+    ).all()
     
-    for material in collection.find({"minStockLevel": {"$exists": True}}):
-        if material.get("minStockLevel") and material.get("quantity", 0) < material.get("minStockLevel", 0):
-            materials.append(raw_material_helper(material))
-    
-    return materials
+    return [
+        RawMaterialResponse(
+            id=str(m.id),
+            name=m.name,
+            quantity=m.quantity,
+            unit=m.unit,
+            supplier=m.supplier,
+            cost=m.cost,
+            minStockLevel=m.minStockLevel,
+            description=m.description,
+            status=m.status,
+            createdAt=m.createdAt,
+            updatedAt=m.updatedAt,
+            createdBy=m.createdBy,
+            updatedBy=m.updatedBy,
+            lastStockUpdate=m.lastStockUpdate
+        )
+        for m in materials
+    ]
 
 # Vercel serverless function handler
 app = app

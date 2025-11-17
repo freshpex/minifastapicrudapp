@@ -2,6 +2,8 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 from datetime import datetime
 from enum import Enum
+from sqlalchemy import Column, Integer, String, Float, DateTime, Enum as SQLEnum
+from database import Base
 
 class UnitEnum(str, Enum): # the accepted units for different type of raw materials that will be added
     kg = "kg"
@@ -19,6 +21,26 @@ class StatusEnum(str, Enum): #if it is available or not
     depleted = "depleted"
     discontinued = "discontinued"
 
+# SQLAlchemy ORM Model for PostgreSQL
+class RawMaterialDB(Base):
+    __tablename__ = "raw_materials"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    quantity = Column(Float, nullable=False)
+    unit = Column(SQLEnum(UnitEnum), nullable=False)
+    supplier = Column(String, nullable=True)
+    cost = Column(Float, nullable=True)
+    minStockLevel = Column(Float, nullable=True)
+    description = Column(String, nullable=True)
+    status = Column(SQLEnum(StatusEnum), default=StatusEnum.active)
+    createdAt = Column(DateTime, default=datetime.utcnow)
+    updatedAt = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    createdBy = Column(String, nullable=False)
+    updatedBy = Column(String, nullable=True)
+    lastStockUpdate = Column(DateTime, default=datetime.utcnow)
+
+# Pydantic Models for API validation
 class RawMaterialBase(BaseModel): # the columns in the database
     name: str
     quantity: float = Field(ge=0)

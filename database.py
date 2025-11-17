@@ -1,26 +1,26 @@
-from pymongo import MongoClient
-from pymongo.errors import ConnectionFailure
+from sqlalchemy import create_engine
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
-MONGODB_URI = os.getenv("MONGODB_URI")
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 try:
-    client = MongoClient(MONGODB_URI)
-    # Test the database connection
-    client.admin.command('ping')
-    print("Successfully connected to MongoDB!")
-except ConnectionFailure as e: # If connection fails
-    print(f"Could not connect to MongoDB: {e}")
+    engine = create_engine(DATABASE_URL, echo=False)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base = declarative_base()
+    print("Successfully connected to PostgreSQL!")
+except Exception as e:
+    print(f"Could not connect to PostgreSQL: {e}")
     raise
 
-db = client["kitchen_inventory"]
-raw_materials_collection = db["raw_materials"]
-
-def get_database(): # Get the database current postion
-    return db
-
-def get_raw_materials_collection(): # Get the database data for the raw material
-    return raw_materials_collection
+# Dependency to get DB session
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
